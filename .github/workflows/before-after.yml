@@ -1,0 +1,105 @@
+name: before-after
+on: { push: { branches: [proof/before-after] } }
+permissions: { contents: read }
+env:
+  BASE: 14b9a4a842d613dc58a2731a2f41d1402ba8bf99
+  H7381: 6f45600accea2af6a68596eb93b7d3ba9e051fc8
+  H7393: 83924867e4958d047cdc4155477c044f558154e6
+  H7394: 548d3518d0c315c8d4602dba4d4241f6379a363c
+  H7395: 24416796e46e30b828d60c37e86214ef8e473528
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.BASE }}", fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: build
+        run: |
+          for p in base:$BASE 7393:$H7393 7394:$H7394 7395:$H7395; do
+            git checkout -q ${p#*:}; go build -o /tmp/ks-${p%:*} .
+          done
+      - name: tests
+        run: |
+          git checkout -q $H7393; go test ./core/cautils/getter/ ./core/pkg/lsp/ ./core/pkg/policyhandler/ ./core/core/ ./cmd/mcpserver/
+          git checkout -q $H7395; go test ./core/pkg/resultshandling/printer/v2/
+      - name: proof
+        shell: bash {0}
+        run: |
+          mkdir -p /tmp/p/m && cd /tmp/p
+          cat > pod.yaml <<'Y'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: priv
+            namespace: default
+          spec:
+            containers:
+              - name: app
+                image: nginx:1.27
+                securityContext:
+                  privileged: true
+          Y
+          cat > exceptions.json <<'Y'
+          [{"name": "typo", "policyType": "postureExceptionPolicy", "actions": ["disable"],
+            "resource": [{"designatorType": "Attributes", "attributes": {"kind": "Pod"}}],
+            "posturePolicy": [{"controlID": "C-0057"}]}]
+          Y
+          cat > m/pod.yaml <<'Y'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: p
+            annotations:
+              note: "it\x92s"
+          spec:
+            containers:
+            - {name: c, image: nginx}
+          Y
+          run() { echo "\$ $*"; "$@" 2>log >out; rc=$?; grep -v '"level":"info"' log | tail -8; tail -30 out; echo "exit status: $rc"; }
+          echo "### ${{ runner.os }} $(uname -m) base=$BASE"; head -100 pod.yaml exceptions.json m/pod.yaml
+          for v in base 7393; do echo "##### 7393 $v"; run /tmp/ks-$v scan control C-0057 pod.yaml --exceptions exceptions.json; done
+          for v in base 7394; do echo "##### 7394 $v"; run /tmp/ks-$v scan framework bogus pod.yaml; run /tmp/ks-$v scan framework all,bogus pod.yaml; done
+          for v in base 7395; do echo "##### 7395 $v"; echo previous-report > out.yaml
+            run /tmp/ks-$v scan framework nsa m --format yaml -o out.yaml
+            echo "\$ wc -c out.yaml; grep -m3 -n 'note:\|previous' out.yaml"; wc -c out.yaml; grep -m3 -n 'note:\|previous' out.yaml; done
+  microservice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.BASE }}", path: base }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.H7381 }}", path: head }
+      - uses: helm/kind-action@v1
+      - name: proof
+        shell: bash {0}
+        run: |
+          kubectl version; m=httphandler/examples/microservice/ks-deployment.yaml
+          for v in base head; do
+            echo "##### 7381 $v"
+            kubectl create namespace kubescape
+            if [ $v = head ]; then
+              openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout tls.key -out tls.crt -subj "/CN=kubescape" \
+                -addext "subjectAltName=DNS:kubescape,DNS:kubescape.kubescape.svc,DNS:localhost,IP:127.0.0.1" 2>/dev/null
+              kubectl create secret tls kubescape-tls -n kubescape --cert=tls.crt --key=tls.key
+            fi
+            echo "\$ kubectl apply -f $m"; kubectl apply -f $v/$m
+            sleep 90
+            echo "\$ kubectl get pods -n kubescape"; kubectl get pods -n kubescape
+            kubectl get pods -n kubescape -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
+            echo "\$ kubectl logs -n kubescape -l app=kubescape"; kubectl logs -n kubescape -l app=kubescape --tail=15
+            kubectl port-forward -n kubescape svc/kubescape 8080:8080 >/dev/null 2>&1 & PF=$!; sleep 3
+            scheme=http; ca=; [ $v = head ] && { scheme=https; ca="--cacert tls.crt"; }
+            req() { echo "\$ curl -i $ca $* $scheme://127.0.0.1:8080/v1/status?id=scan-12345"; curl -sS -i $ca "$@" "$scheme://127.0.0.1:8080/v1/status?id=scan-12345"; echo; }
+            req
+            if [ $v = head ]; then
+              TOKEN=$(kubectl create token kubescape-client -n kubescape --audience kubescape.io)
+              echo '$ TOKEN=$(kubectl create token kubescape-client -n kubescape --audience kubescape.io)'
+              req -H "Authorization: Bearer $TOKEN" | sed "s/$TOKEN/\$TOKEN/"
+              kubectl create serviceaccount unbound -n kubescape
+              T2=$(kubectl create token unbound -n kubescape --audience kubescape.io)
+              echo '# token of an account with no role binding'; req -H "Authorization: Bearer $T2" | sed "s/$T2/\$TOKEN/"
+            fi
+            kill $PF; kubectl delete -f $v/$m --wait=true >/dev/null 2>&1; kubectl delete namespace kubescape --ignore-not-found >/dev/null 2>&1
+          done
