@@ -4,7 +4,7 @@ permissions: { contents: read }
 env:
   BASE: 14b9a4a842d613dc58a2731a2f41d1402ba8bf99
   H7381: 6f45600accea2af6a68596eb93b7d3ba9e051fc8
-  H7393: 83924867e4958d047cdc4155477c044f558154e6
+  H7393: 561f4faf36273b0d33a66be14ff7cc9d50b2a632
   H7394: 548d3518d0c315c8d4602dba4d4241f6379a363c
   H7395: 24416796e46e30b828d60c37e86214ef8e473528
 jobs:
@@ -76,15 +76,16 @@ jobs:
         shell: bash {0}
         run: |
           kubectl version; m=httphandler/examples/microservice/ks-deployment.yaml
-          for v in base head; do
-            echo "##### 7381 $v"
+          for run in base:latest base:v4.0.23 head:latest head:v4.0.23; do
+            v=${run%:*}; tag=${run#*:}
+            echo "##### 7381 $v manifest, image tag $tag"; sed "s|quay.io/kubescape/kubescape:latest|quay.io/kubescape/kubescape:$tag|" $v/$m > use.yaml; grep "image:" use.yaml
             kubectl create namespace kubescape
             if [ $v = head ]; then
               openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout tls.key -out tls.crt -subj "/CN=kubescape" \
                 -addext "subjectAltName=DNS:kubescape,DNS:kubescape.kubescape.svc,DNS:localhost,IP:127.0.0.1" 2>/dev/null
               kubectl create secret tls kubescape-tls -n kubescape --cert=tls.crt --key=tls.key
             fi
-            echo "\$ kubectl apply -f $m"; kubectl apply -f $v/$m
+            echo "\$ kubectl apply -f $m"; kubectl apply -f use.yaml
             sleep 90
             echo "\$ kubectl get pods -n kubescape"; kubectl get pods -n kubescape
             kubectl get pods -n kubescape -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
