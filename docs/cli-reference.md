@@ -939,6 +939,7 @@ kubescape scan validate-contract <file> [flags]
 |------|-------------|---------|
 | `--contract <name>` | Named contract to validate | `spec.defaultContract` |
 | `-f, --format <format>` | Output format: `text`, `json` or `sarif` | `text` |
+| `-o, --output <file>` | Write to a file instead of stdout. It must not be the contract file itself | stdout |
 
 ```bash
 kubescape scan validate-contract kubescape.yaml --contract ci --format json
@@ -2521,6 +2522,7 @@ kubescape prioritize [flags]
 | `--limit <n>` | How many workloads to show, 1 to 50 | `10` |
 | `--top-findings <n>` | How many findings to list per workload, 0 to 20 | `3` |
 | `-f, --format <format>` | Output format: `table` or `json` | `table` |
+| `-o, --output <file>` | Write to a file instead of stdout | stdout |
 
 ```bash
 kubescape prioritize --namespace shop --min-severity Critical
