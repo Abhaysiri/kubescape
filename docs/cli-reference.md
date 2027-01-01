@@ -2523,6 +2523,7 @@ kubescape prioritize [flags]
 | `--top-findings <n>` | How many findings to list per workload, 0 to 20 | `3` |
 | `-f, --format <format>` | Output format: `table` or `json` | `table` |
 | `-o, --output <file>` | Write to a file instead of stdout | stdout |
+| `--fail-on-score <n>` | Exit with code 1 when a ranked workload scores this much or more. The report is still written. `0` turns it off | `0` |
 
 ```bash
 kubescape prioritize --namespace shop --min-severity Critical
